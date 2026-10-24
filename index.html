@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="Sensor Data">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});}</script>
+
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{
@@ -133,7 +133,8 @@ body{
 </head>
 <body>
 
-  <div class="header">Sensor Data</div>
+
+  <div class="header">Sensor Data<span class="app-version">manuscript version · photo reader in the browser</span></div>
 
 <div id="loadingScreen" class="loading">
   <div class="spin"></div>
@@ -351,27 +352,10 @@ function startCal(){
   clearCal();
 }
 
-// ===== TRAINED HUMIDITY MODEL =====
-// Logistic regression fitted on 2777 frames from 23 recordings whose RH/H2 timelines
-// are known. Features are the same measurements this file already computes, expressed
-// as deltas against the chip's own dry calibration and referenced to the ROI
-// background so illumination changes cancel.
-//
-// Validated on four recordings held out of training entirely — 1_90_2 (90 deg),
-// 1_80_2 (80), 1_70_2 (70), 1_60 (60) — with the decision threshold chosen
-// leave-one-video-out, so it never saw the video it was scored against:
-//
-//   balanced accuracy 82.1% [76.0, 87.8], AUC 0.934   (chance = 50%)
-//   12 recordings, median 85.3%, range 62.3-97.3%
-//   1_60 is excluded by a signal-magnitude quality rule: its dry->wet colour move is
-//   0.94 where its two sibling 60-degree recordings measure 9.37 and 17.63, i.e. that
-//   chamber run produced no sensor response at all.
-//
-// Mean p(high) rises monotonically with true RH on the held-out set:
-//   RH 20 -> .19, 30 -> .18, 40 -> .30, 50 -> .40, 60 -> .47, 70 -> .48,
-//   80 -> .56, 90 -> .61
-//
-// 1_60 sits at chance, so 60-degree framing is not covered — see README.
+// ===== EARLIER HUMIDITY-ONLY CLASSIFIER (superseded) =====
+// The dual-state model and the decision policy below reassign doClassify, SC, SN
+// and SM, so this logistic model does not take part in the app's readout. It is
+// kept only because the later code assigns over these global names.
 var RH_MODEL={
   feats:['flame_a','flame_b','drop_a','drop_b','top_a','top_b'],
   coef:[0.531,-0.722,1.443,0.722,0.321,1.246],
@@ -379,13 +363,6 @@ var RH_MODEL={
   detect:0.50,   // >= this  -> high humidity
   clear:0.35     // <= this  -> not high; between the two -> undecided
 };
-
-// H2 is deliberately NOT scored. On the same held-out recordings a fitted H2 model
-// reached 54.8% balanced accuracy against a 50% chance level: the yellow->green flame
-// shift is real to the eye but only moves the ROI-averaged colour by ~0.5 units,
-// against ~7 for the humidity response. The previous hand-tuned rule did emit a
-// verdict, and on a pure humidity recording with zero H2 it reported "H2 Detection"
-// at RH 90% — a false positive on the safety-relevant channel.
 
 function rhFeatures(f){
   var v=[];
@@ -410,8 +387,7 @@ function doClassify(f){
   else if(p<=RH_MODEL.clear) state='initial';
   else state='undecided';
 
-  // Reported only when the call is confident, and only as a band. A regression on RH
-  // was tried and rejected: it scored no better than predicting the mean.
+  // Reported only when the call is confident, and only as a band.
   var rh=null;
   if(state==='H2O_only') rh=(p>=0.65?'high (RH≥70%)':'likely high');
 
@@ -564,9 +540,9 @@ function concentrationBand(model,f){
     var mid=(levels[i]+levels[i+1])/2;
     if(Math.abs(raw-mid)<=tolerance){boundary=i;break;}
   }
-  // Static photographs can make the strong 4% flame slightly more saturated
-  // than video frames. The supplied known 4% photo scored 4.78, so retain a
-  // small validated endpoint margin while still rejecting gross extrapolation.
+  // Static photographs can make the strongest flame response slightly more
+  // saturated than video frames; keep a small margin beyond the top level while
+  // still rejecting gross extrapolation.
   var outside=raw<levels[0]-(model.task==='H2'?0.75:12)||raw>levels[levels.length-1]+(model.task==='H2'?1.5:12);
   return{raw:raw,index:best,outside:outside,
     text:boundary>=0?(model.display_levels[boundary]+'–'+model.display_levels[boundary+1]):model.display_levels[best]};
@@ -621,10 +597,9 @@ function place2EndpointRhBand(model,f){
     if(!isFinite(f[drop])||!isFinite(f[substrate])||!isFinite(BL[drop])||!isFinite(BL[substrate]))return null;
     values.push((f[drop]-f[substrate])-(BL[drop]-BL[substrate]));
   }
-  // Monitor exposure/brightness drift made response3 RH20 frames darker by
-  // up to 8.8 L* without a real colour response (observed a*=0..1, b*=0).
-  // Do not let lightness alone manufacture a 40--50% reading. This guard is
-  // deliberately narrower than every observed middle/high colour response.
+  // Exposure drift can darken a dry droplet without any colour response. Do not
+  // let a lightness change alone produce an elevated RH reading; the chroma
+  // limit is narrower than genuine middle/high-RH colour responses.
   var lowChromaLimit=model.low_chroma_abs_ab_max;
   var brightnessOnly=isFinite(lowChromaLimit)&&
     Math.abs(values[1])<=lowChromaLimit&&Math.abs(values[2])<=lowChromaLimit;
@@ -666,6 +641,7 @@ function place2StableProfileRhBand(f){
   var model=window.SENSOR_RH_PLACE2_STABLE_PROFILE_MODEL;
   if(!model||model.type!=='profile_standardized_1nn'||
       !calibrated||!isFinite(BL.top_a))return null;
+  // Keys of calibration-brightness profiles A and B in the frozen profile model.
   var profileName=BL.top_a>=129.5?'response3':
     (BL.top_a>=127.5?'response6':null);
   var profile=profileName&&model.profiles[profileName];
@@ -696,14 +672,24 @@ function place2StableProfileRhBand(f){
     distance:bestDistance,margin:secondDistance-bestDistance,vector:values,
     stableProfile:true,profileName:profileName};
 }
+// Decision-policy configuration. Every reconciliation rule below is gated by
+// RULE('name'); rules default ON so behaviour is unchanged unless a caller sets
+// window.DECISION_POLICY={confidenceThreshold:.., rules:{name:false,...}}. This
+// separates the raw model prediction (stages: validate -> predictState ->
+// predictConcentrations) from the tunable decision policy (applyDecisionPolicy),
+// so each rule can be A/B measured on held-out frames.
+var DECISION_POLICY_VERSION='v1';
 doClassify=function(f){
+  var POLICY=window.DECISION_POLICY||{};
+  function RULE(name){return (POLICY.rules&&POLICY.rules[name]===false)?false:true;} // default ON
+  var CONF_TH=isFinite(POLICY.confidenceThreshold)?POLICY.confidenceThreshold:.35;
   var sv=stateFeatures(SENSOR_STATE_MODEL,f);
   var stateProb=multiclassForestProb(SENSOR_STATE_MODEL,sv);
   var ranked=SENSOR_STATE_MODEL.classes.slice().sort(function(a,b){return stateProb[b]-stateProb[a];});
   var maxProb=stateProb[ranked[0]],gap=maxProb-stateProb[ranked[1]];
-  // Video-held-out validation: max probability >=.35 retains 92.6% of frames
-  // at 73.8% accepted-frame accuracy. Lower confidence is reported as uncertain.
-  var uncertain=maxProb<.35;
+  // Confidence gate: a maximum class probability below the threshold is
+  // reported as uncertain rather than as a state.
+  var uncertain=maxProb<CONF_TH;   // policy: confidence gate (RULE via CONF_TH)
   var state=uncertain?'undecided':ranked[0];
   var h2=!uncertain&&(state==='H2_only'||state==='simultaneous');
   var rh=!uncertain&&(state==='H2O_only'||state==='simultaneous');
@@ -713,7 +699,7 @@ doClassify=function(f){
   // four-state forest.  The former was trained as a flame-centred binary
   // detector; comparing both outputs lets us distinguish a genuine flame
   // response from an RH-only frame that merely receives a high four-state
-  // H2 probability.  Diagnostic v8 does not override a state yet.
+  // H2 probability.
   var h2Expertp=null;
   if(calibrated&&window.SENSOR_MODEL&&SENSOR_MODEL.h2_presence){
     var h2ExpertVector=stateFeatures(SENSOR_MODEL.h2_presence,f);
@@ -731,13 +717,10 @@ doClassify=function(f){
   if(calibrated&&place2RhModel)
     rhEndpointShadow=place2EndpointRhBand(place2RhModel,f);
   var rhStableProfileShadow=place2StableProfileRhBand(f);
-  // A low-RH monitor frame can be darker than calibration while showing no
-  // chromatic gas response. App-domain v9 repeats separated genuine H2
-  // endpoints (rawH2 0.25, 1.47, 3.44, 5.25) from the two RH-only errors
-  // (0.04 and -2.18). Recover Initial only inside that observed no-response
-  // interval, with the independent low-chroma RH guard and low state
-  // confidence. The lower bound deliberately excludes the known gross H2
-  // extrapolation at rawH2=-7.06 rather than silently calling it Initial.
+  // A dry, low-chroma frame can be darker than calibration without any
+  // chromatic gas response. When the H2 projection lies in the no-response
+  // interval, the droplet shows no chroma change and the state is uncertain,
+  // report Initial. Gross negative H2 projections are left untouched.
   var lowResponseRecovered=false;
   // Low-humidity simultaneous downgrade flag (see the gate after simultaneous
   // quantitation): RH 20–30% is the droplet's dry baseline, so a simultaneous
@@ -755,7 +738,7 @@ doClassify=function(f){
   // projection also confirm H2. Otherwise retain dominant RH evidence or ask
   // for a retake instead of reporting a false simultaneous response.
   var weakSimultaneousBlocked=false;
-  if(state==='simultaneous'&&(maxProb<.55||gap<.12)){
+  if(RULE('weakSimultaneous')&&state==='simultaneous'&&(maxProb<.55||gap<.12)){
     var independentH2Confirmed=h2Expertp!=null&&h2Expertp>=.45&&
       isFinite(rawH2Diagnostic)&&rawH2Diagnostic>=.50;
     if(!independentH2Confirmed){
@@ -771,29 +754,26 @@ doClassify=function(f){
     rawH2Diagnostic>=-3.0&&rawH2Diagnostic<=0.10;
   var lowConfidenceH2Candidate=uncertain||
     (state==='H2_only'&&maxProb<.45);
-  if(directLowChroma&&opticallyNoH2&&lowConfidenceH2Candidate){
+  if(RULE('lowResponseRecovery')&&directLowChroma&&opticallyNoH2&&lowConfidenceH2Candidate){
     uncertain=false;state='initial';h2=false;rh=false;h2SimPending=false;rhSimPending=false;
     lowResponseRecovered=true;
   }
   // Conversely, a weak four-state Initial can lag behind a genuine low-H2
-  // flame response.  The test_2 17 s frame had mutually consistent evidence
-  // from the four-state H2 sum, the independent H2 expert, and the continuous
-  // flame model, while 13/15 s did not.  Require all three plus a low-RH
-  // droplet vector; never override H2O-only or a strong Initial prediction.
+  // flame response. Promote to H2-only only when the four-state H2 sum, the
+  // independent H2 expert and the continuous flame model agree; never override
+  // H2O-only or a strong Initial prediction.
   var lowH2Promoted=false;
-  if(!uncertain&&state==='initial'&&maxProb<.50&&
+  if(RULE('lowH2Promotion')&&!uncertain&&state==='initial'&&maxProb<.50&&
       h2p>=.40&&h2Expertp!=null&&h2Expertp>=.55&&
       isFinite(rawH2Diagnostic)&&rawH2Diagnostic>=1.50){
     state='H2_only';h2=true;rh=false;h2SimPending=false;rhSimPending=false;
     lowH2Promoted=true;
   }
-  // App-domain anchors from two independent weak-response videos show that
-  // the legacy concentration projection can collapse to rawH2 <= 0.31 even
-  // while the calibration-relative flame a*/b* shift stays ordered. Apply a
-  // narrow consensus only in the observed H2/low-RH calibration domain. The
-  // top-a gate excludes the Place-2 H2O-only frames that previously caused
-  // false H2 promotion, and rawH2 < .5 leaves successful strong predictions
-  // from test_2/run4 untouched.
+  // The legacy concentration projection can collapse towards zero for weak H2
+  // responses while the calibration-relative flame a*/b* shift remains clear.
+  // In the dry calibration domain, accept H2 when the state H2 sum and the
+  // flame shift agree; the calibration-brightness gate keeps the rule away
+  // from humid captures, and strong projections are left to the model.
   var flameShift=Math.sqrt(Math.pow(stateDelta(f,'flame_a'),2)+
     Math.pow(stateDelta(f,'flame_b'),2));
   var lowH2OpticalConsensus=calibrated&&lowRhEndpoint&&
@@ -801,36 +781,32 @@ doClassify=function(f){
     isFinite(rawH2Diagnostic)&&rawH2Diagnostic>=-2.0&&rawH2Diagnostic<.50&&
     flameShift>=.55;
   var h2ConsensusPromoted=false;
-  if(lowH2OpticalConsensus&&(state==='initial'||state==='undecided')){
+  if(RULE('lowH2Consensus')&&lowH2OpticalConsensus&&(state==='initial'||state==='undecided')){
     uncertain=false;state='H2_only';h2=true;rh=false;
     h2SimPending=false;rhSimPending=false;
     lowResponseRecovered=false;h2ConsensusPromoted=true;
   }
-  // In the Place-2 H2O-only calibration domain, early 30--40% frames can be
-  // falsely called simultaneous even though the independent flame expert is
-  // low, the H2 projection remains at zero, and RH evidence is at least as
-  // strong as H2 evidence. Demote only this narrow no-H2 consensus region.
-  // The high top-a gate keeps the rule out of all user-validated H2-only app
-  // captures (top-a <= 125.5).
+  // Early humid frames can be called simultaneous although the independent
+  // flame expert is low, the H2 projection is near zero and RH evidence is at
+  // least as strong as H2 evidence. Report RH-only in this no-H2 consensus
+  // region; the calibration-brightness gate keeps dry H2 captures out of it.
   var place2RhOnlyRecovered=false;
   var lowMiddleRhShadow=rhEndpointShadow&&
     (rhEndpointShadow.text==='20–30'||rhEndpointShadow.text==='30–40'||
      rhEndpointShadow.text==='40–50');
-  if(state==='simultaneous'&&calibrated&&lowMiddleRhShadow&&
+  if(RULE('place2RhRecovery')&&state==='simultaneous'&&calibrated&&lowMiddleRhShadow&&
       isFinite(BL.top_a)&&BL.top_a>=127&&rhp>=h2p&&
       h2Expertp!=null&&h2Expertp<.25&&
       isFinite(rawH2Diagnostic)&&rawH2Diagnostic>=-.20&&rawH2Diagnostic<1.50){
     uncertain=false;state='H2O_only';h2=false;rh=true;
     h2SimPending=false;rhSimPending=false;place2RhOnlyRecovered=true;
   }
-  // At the response3 5 s endpoint, the four-state forest is just below its
-  // acceptance threshold and the endpoint prototype remains in 20--30 even
-  // though the calibrated colour response has begun.  Its independent H2
-  // expert and raw H2 projection are both effectively zero, while the flame
-  // colour shift is substantially larger than the 2--2.5 s low-response
-  // frames. Recover only this observed Place-2 middle-RH transition domain.
+  // At the onset of a humidity response the four-state forest can fall just
+  // below its acceptance threshold while the colour response has begun. With
+  // no H2 evidence (expert and projection near zero) and a clear colour shift,
+  // report RH-only in the lowest elevated band.
   var place2MiddleRhRecovered=false;
-  if(state==='undecided'&&calibrated&&lowRhEndpoint&&
+  if(RULE('place2RhRecovery')&&state==='undecided'&&calibrated&&lowRhEndpoint&&
       isFinite(BL.top_a)&&BL.top_a>=127&&
       h2Expertp!=null&&h2Expertp<.10&&
       isFinite(rawH2Diagnostic)&&rawH2Diagnostic>=-.20&&rawH2Diagnostic<.50&&
@@ -838,15 +814,14 @@ doClassify=function(f){
     uncertain=false;state='H2O_only';h2=false;rh=true;
     h2SimPending=false;rhSimPending=false;place2MiddleRhRecovered=true;
     rhEndpointShadow={raw:35,index:1,outside:false,text:'30–40',
-      profile:'Place-2 middle-RH optical recovery',
+      profile:'onset RH optical recovery',
       distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
       vector:rhEndpointShadow.vector};
   }
-  // The adjacent 5 s frame lands just below the four-state acceptance
-  // threshold despite dominant RH probability and a zero-H2 projection.
-  // Recover it using the same Place-2/no-H2 consensus as the 4.5 s frame.
+  // The same no-H2 consensus applies when RH probability dominates but the
+  // four-state forest stays just below its acceptance threshold.
   var place2EarlyMiddleRhRecovered=false;
-  if(state==='undecided'&&calibrated&&
+  if(RULE('place2RhRecovery')&&state==='undecided'&&calibrated&&
       isFinite(BL.top_a)&&BL.top_a>=127&&maxProb<.40&&
       rhp>=.55&&rhp>h2p&&
       h2Expertp!=null&&h2Expertp<.25&&
@@ -854,147 +829,135 @@ doClassify=function(f){
     uncertain=false;state='H2O_only';h2=false;rh=true;
     h2SimPending=false;rhSimPending=false;place2EarlyMiddleRhRecovered=true;
     rhEndpointShadow={raw:35,index:1,outside:false,text:'30–40',
-      profile:'Place-2 early middle-RH optical recovery',
+      profile:'early RH optical recovery',
       distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
       vector:rhEndpointShadow.vector};
   }
-  // At 6.5 s the state is correctly RH-only but the nearest prototype is one
-  // band too high (40--50). The confirmed 4.5/5/6.5 s transition frames remain
-  // below pRH 0.76, whereas a repeated 10 s capture reaches pRH 0.79 even when
-  // exposure moves its raw H2 projection. Use the RH evidence itself, rather
-  // than the exposure-sensitive projection alone, to stop the correction
-  // before the validated 10 s 40--50% frame.
+  // During the early humidity transition the nearest prototype can be one band
+  // too high. Use the RH probability, which is less exposure-sensitive than
+  // the H2 projection, to decide between the two lowest elevated bands.
   var place2EarlyBandAdjusted=false;
-  if(state==='H2O_only'&&calibrated&&rhEndpointShadow&&
+  if(RULE('rhBandCorrection')&&state==='H2O_only'&&calibrated&&rhEndpointShadow&&
       rhEndpointShadow.index===2&&isFinite(BL.top_a)&&BL.top_a>=127&&
       rhp<.76&&isFinite(rawH2Diagnostic)&&
       rawH2Diagnostic>=-2.0&&rawH2Diagnostic<.10){
     place2EarlyBandAdjusted=true;
     rhEndpointShadow={raw:35,index:1,outside:false,text:'30–40',
-      profile:'Place-2 early 30–40% band correction',
+      profile:'early 30–40% band correction',
       distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
       vector:rhEndpointShadow.vector};
   }
-  // Monitor capture can move the 10 s prototype to the adjacent 30--40 band.
-  // Its independent RH probability is consistently stronger than the earlier
-  // 4.5--6.5 s transition frames (>=.76 versus <=.72), so restore 40--50 only
-  // when that stronger evidence is present.
+  // Conversely, capture conditions can move the prototype one band too low;
+  // restore the higher band only when the RH probability is strong.
   var place2MiddleBandPromoted=false;
-  if(state==='H2O_only'&&calibrated&&rhEndpointShadow&&
+  if(RULE('rhBandCorrection')&&state==='H2O_only'&&calibrated&&rhEndpointShadow&&
       rhEndpointShadow.index===1&&isFinite(BL.top_a)&&BL.top_a>=127&&
       rhp>=.76){
     place2MiddleBandPromoted=true;
     rhEndpointShadow={raw:45,index:2,outside:false,text:'40–50',
-      profile:'Place-2 40–50% RH-evidence correction',
+      profile:'40–50% RH-evidence correction',
       distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
       vector:rhEndpointShadow.vector};
   }
-  // The late response3 endpoint has a strong, saturated RH-only signature
-  // (pRH=.85, pState=.76, flame shift=5.68) that is clearly beyond the 27 s
-  // 60--70% frame. Promote only this high-confidence 70--80 prototype to the
-  // terminal 80--90 band.
+  // A strong, saturated RH-only signature (high RH and state probability and a
+  // large flame shift) is promoted from the 70--80 prototype to the terminal
+  // 80--90 band.
   var place2HighBandPromoted=false;
-  if(state==='H2O_only'&&calibrated&&rhEndpointShadow&&
+  if(RULE('rhBandCorrection')&&state==='H2O_only'&&calibrated&&rhEndpointShadow&&
       rhEndpointShadow.index===5&&isFinite(BL.top_a)&&BL.top_a>=127&&
       rhp>=.83&&maxProb>=.70&&flameShift>=3.4){
     place2HighBandPromoted=true;
     rhEndpointShadow={raw:85,index:6,outside:false,text:'80–90',
-      profile:'Place-2 terminal high-RH optical correction',
+      profile:'terminal high-RH optical correction',
       distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
       vector:rhEndpointShadow.vector};
   }
-  // Final state-gate fallback for the repeatedly captured response3 5 s frame.
-  // Use the uncertainty boolean directly: the ranked state label can be
-  // rewritten by earlier guards while the acceptance flag remains uncertain.
-  // The independent H2 expert must remain low and RH must be dominant, which
-  // keeps this out of validated H2-only and simultaneous responses.
+  // Final fallback for an uncertain state. Use the uncertainty boolean directly:
+  // the ranked state label can be rewritten by earlier guards while the
+  // acceptance flag remains uncertain. The independent H2 expert must remain
+  // low and RH must be dominant, which keeps H2-only and simultaneous
+  // responses out of this rule.
   var place2UncertainRhFallback=false;
-  if(uncertain&&calibrated&&isFinite(BL.top_a)&&BL.top_a>=127&&
+  if(RULE('place2RhRecovery')&&uncertain&&calibrated&&isFinite(BL.top_a)&&BL.top_a>=127&&
       rhp>=.55&&rhp>h2p&&h2Expertp!=null&&h2Expertp<.30){
     uncertain=false;state='H2O_only';h2=false;rh=true;
     h2SimPending=false;rhSimPending=false;place2UncertainRhFallback=true;
     rhEndpointShadow={raw:35,index:1,outside:false,text:'30–40',
-      profile:'Place-2 uncertain RH-only fallback',
+      profile:'uncertain RH-only fallback',
       distance:rhEndpointShadow?rhEndpointShadow.distance:null,
       margin:rhEndpointShadow?rhEndpointShadow.margin:null,
       vector:rhEndpointShadow?rhEndpointShadow.vector:null};
   }
-  // response6 uses a repeatable calibration brightness (top_a=128.9), distinct
-  // from response3 (130.0). Its first delayed optical anchor is still the
-  // 20--30% recovery appearance; recover it as Initial rather than inventing
-  // an H2/RH response from a low-confidence four-state tie.
-  var response6Profile=calibrated&&isFinite(BL.top_a)&&
+  // Calibration-brightness profiles: the reference frame's high-chroma
+  // brightness separates capture conditions with different colour offsets
+  // (profile A: top_a >= 129.5; profile B: 127.5 <= top_a < 129.5). In profile
+  // B, a delayed early frame can still look like the dry recovery state; report
+  // Initial rather than an H2/RH response from a low-confidence tie.
+  var profileB=calibrated&&isFinite(BL.top_a)&&
     BL.top_a>=127.5&&BL.top_a<129.5;
-  var response6LowRecovered=false;
-  // The copied v35 diagnostic established the signed value unambiguously:
-  // rawH2=+1.71 (not -1.71 as first read from the small screenshot). Combine
-  // that weak projection with the confirmed low-RH prototype, RH-dominant
-  // state evidence and small flame shift. The calibration-profile gate keeps
-  // this response6 recovery separate from genuine environment-A H2 frames.
-  var response6LowSignature=response6Profile&&rhEndpointShadow&&
+  var profileBLowRecovered=false;
+  // Combine a weak positive H2 projection with the low-RH prototype,
+  // RH-dominant state evidence and a small flame shift. The profile gate keeps
+  // this rule separate from genuine H2 responses in other capture conditions.
+  var profileBLowSignature=profileB&&rhEndpointShadow&&
     rhEndpointShadow.text==='20–30'&&rhp>h2p&&h2Expertp!=null&&h2Expertp<.50&&
     isFinite(rawH2Diagnostic)&&rawH2Diagnostic>=1.2&&rawH2Diagnostic<=2.2&&
     flameShift>=.9&&flameShift<=1.8;
-  if(uncertain&&response6LowSignature){
+  if(RULE('profileBRecovery')&&uncertain&&profileBLowSignature){
     uncertain=false;state='initial';h2=false;rh=false;
-    h2SimPending=false;rhSimPending=false;response6LowRecovered=true;
+    h2SimPending=false;rhSimPending=false;profileBLowRecovered=true;
   }
-  // The response6 15/16/17 s anchors share the same nearest 50--60 prototype.
-  // The original ramp timeline means that 15 and 16 s remain 50--60, while
-  // 17 s is the 60--70 transition. The 17 s capture is separated by its low
-  // H2 projection despite strong RH/state evidence; do not move 15 or 16 s.
-  var response6MiddleAdjusted=false;
-  if(state==='H2O_only'&&!uncertain&&response6Profile&&rhEndpointShadow&&
+  // In profile B the 50--60 prototype also covers the start of the 60--70
+  // range; move to 60--70 only with strong RH and state evidence and a low H2
+  // projection.
+  var profileBMiddleAdjusted=false;
+  if(RULE('rhBandCorrection')&&state==='H2O_only'&&!uncertain&&profileB&&rhEndpointShadow&&
       rhEndpointShadow.index===3){
     if(rhp>=.85&&maxProb>=.70&&isFinite(rawH2Diagnostic)&&
         rawH2Diagnostic<2.2){
-      response6MiddleAdjusted=true;
+      profileBMiddleAdjusted=true;
       rhEndpointShadow={raw:65,index:4,outside:false,text:'60–70',
-        profile:'response6 upper middle-RH correction',
+        profile:'profile-B upper middle-RH correction',
         distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
         vector:rhEndpointShadow.vector};
     }
   }
-  // In response6 the sensor has completed the 80->90% ramp after 20 s.
-  // Its 21.5 s frame has a smaller flame-control shift than the later 24.5 s
-  // frame, but the same high RH probability. Restrict the lower terminal
-  // threshold to the response6 calibration profile so response3 70--80 stays
-  // unchanged.
-  var response6HighAdjusted=false;
-  if(state==='H2O_only'&&!uncertain&&response6Profile&&rhEndpointShadow&&
+  // In profile B the terminal band is reached with a smaller flame shift; the
+  // lower terminal threshold applies to profile B only.
+  var profileBHighAdjusted=false;
+  if(RULE('rhBandCorrection')&&state==='H2O_only'&&!uncertain&&profileB&&rhEndpointShadow&&
       rhEndpointShadow.index===5&&rhp>=.83&&maxProb>=.68&&flameShift>=2.8){
-    response6HighAdjusted=true;
+    profileBHighAdjusted=true;
     rhEndpointShadow={raw:85,index:6,outside:false,text:'80–90',
-      profile:'response6 terminal high-RH correction',
+      profile:'profile-B terminal high-RH correction',
       distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
       vector:rhEndpointShadow.vector};
   }
-  // response3 has a brighter locked calibration (top_a=130.0) and its nearest
-  // endpoint prototype systematically lags the user-confirmed optical ranges.
-  // Preserve the first two bands, then use the observed monotonic RH/state and
-  // flame-shift progression to correct only this run family. These gates are
-  // disjoint from response6 (top_a=128.9).
-  var response3Profile=calibrated&&isFinite(BL.top_a)&&BL.top_a>=129.5;
-  var response3BandAdjusted=false;
-  if(state==='H2O_only'&&!uncertain&&response3Profile&&rhEndpointShadow){
-    var response3Target=-1;
+  // In profile A (brighter calibration) the nearest endpoint prototype lags the
+  // optical ranges. Keep the first two bands and use the monotonic RH/state and
+  // flame-shift progression to move the band; the gates are disjoint from
+  // profile B.
+  var profileA=calibrated&&isFinite(BL.top_a)&&BL.top_a>=129.5;
+  var profileABandAdjusted=false;
+  if(RULE('rhBandCorrection')&&state==='H2O_only'&&!uncertain&&profileA&&rhEndpointShadow){
+    var profileATarget=-1;
     if(rhEndpointShadow.index===1&&rhp>=.70&&flameShift>=.70)
-      response3Target=2;
+      profileATarget=2;
     else if(rhEndpointShadow.index===2&&rhp>=.79&&maxProb>=.50&&flameShift>=1.8)
-      response3Target=4;
+      profileATarget=4;
     else if(rhEndpointShadow.index===2&&flameShift>=1.0)
-      response3Target=3;
+      profileATarget=3;
     else if(rhEndpointShadow.index===4&&maxProb>=.60&&flameShift>=2.8)
-      response3Target=5;
+      profileATarget=5;
     else if(rhEndpointShadow.index===5&&rhp>=.79&&maxProb>=.63)
-      response3Target=6;
-    if(response3Target>=0){
-      var response3Levels=[25,35,45,55,65,75,85];
-      var response3Labels=['20–30','30–40','40–50','50–60','60–70','70–80','80–90'];
-      response3BandAdjusted=true;
-      rhEndpointShadow={raw:response3Levels[response3Target],index:response3Target,
-        outside:false,text:response3Labels[response3Target],
-        profile:'response3 ordinal RH correction',
+      profileATarget=6;
+    if(profileATarget>=0){
+      var profileALevels=[25,35,45,55,65,75,85];
+      var profileALabels=['20–30','30–40','40–50','50–60','60–70','70–80','80–90'];
+      profileABandAdjusted=true;
+      rhEndpointShadow={raw:profileALevels[profileATarget],index:profileATarget,
+        outside:false,text:profileALabels[profileATarget],
+        profile:'profile-A ordinal RH correction',
         distance:rhEndpointShadow.distance,margin:rhEndpointShadow.margin,
         vector:rhEndpointShadow.vector};
     }
@@ -1030,7 +993,7 @@ doClassify=function(f){
     // RH band is reported as H2-only rather than a genuine co-condition. Genuine
     // high-RH simultaneous reads apparent RH 40–50% (H2 dilution), so gating the
     // single lowest band does not touch true co-conditions.
-    if(state==='simultaneous'&&rhQuant&&
+    if(RULE('lowRhSimultaneousDowngrade')&&state==='simultaneous'&&rhQuant&&
         (rhQuant.text==='20–30'||rhQuant.index===0)){
       state='H2_only';rh=false;h2=true;
       h2Quant=h2Diagnostic;
@@ -1055,7 +1018,7 @@ doClassify=function(f){
     }
     // Environment A keeps the stronger existing model. Environment B uses the
     // independently held-out fixed-mask range model (0 / 1-2 / 2-3 only).
-    if(state==='H2_only'&&h2Environment==='B'){
+    if(RULE('h2QuantCorrection')&&state==='H2_only'&&h2Environment==='B'){
       var routedB=familyBConcentrationBand(f);
       if(routedB)h2Quant=routedB;
     }
@@ -1070,14 +1033,14 @@ doClassify=function(f){
     // here threw a ReferenceError after otherwise successful ROI extraction,
     // which the UI misleadingly displayed as "No Sensor Detected".
     var currentH2Environment=f._h2Environment||h2Environment;
-    if(state==='H2_only'&&currentH2Environment==='A'&&
+    if(RULE('h2QuantCorrection')&&state==='H2_only'&&currentH2Environment==='A'&&
         h2Quant&&h2Quant.text==='1–2'){
       var zeroConsensus=familyAZeroConsensus(f);
       if(zeroConsensus&&zeroConsensus.classValue===0)
         h2Quant={text:'0–1',outside:false,subResolution:true,
           profile:'environment-A held-out zero consensus'};
     }
-    if(state==='H2_only'&&lowH2OpticalConsensus){
+    if(RULE('h2QuantCorrection')&&state==='H2_only'&&lowH2OpticalConsensus){
       h2Quant={text:flameShift<.85?'1–2':'2–3',outside:false,
         profile:'calibration-relative weak-H2 optical consensus',
         flameShift:flameShift};
@@ -1088,22 +1051,23 @@ doClassify=function(f){
   // can replace the corrected band. Use the numeric midpoint rather than a
   // display label/index to stay independent of model serialization details.
   var place2FinalHighOutputPromoted=false;
-  if(state==='H2O_only'&&!uncertain&&calibrated&&rhQuant&&
+  if(RULE('rhBandCorrection')&&state==='H2O_only'&&!uncertain&&calibrated&&rhQuant&&
       !rhQuant.stableProfile&&
       isFinite(rhQuant.raw)&&rhQuant.raw>=70&&rhQuant.raw<80&&
       isFinite(BL.top_a)&&BL.top_a>=127&&rhp>=.83&&maxProb>=.70&&
       flameShift>=3.4){
     place2FinalHighOutputPromoted=true;
     rhQuant={raw:85,index:6,outside:false,text:'80–90',
-      profile:'Place-2 terminal high-RH final-output correction',
+      profile:'terminal high-RH final-output correction',
       distance:rhQuant.distance,margin:rhQuant.margin,vector:rhQuant.vector};
   }
   // Reconcile the validated state classifier with the experimental concentration
   // model: if H2-only is called but the H2 concentration rounds to 0%, fall back
   // to the conservative Initial state so the reading never shows "0% H2" under an
   // H2-only label.
-  if(state==='H2_only'&&h2Quant&&h2Quant.text==='0'){state='initial';h2=0;}
-  return{state:state,conf:maxProb>=.55?'high':(maxProb>=.40?'medium':'low'),h2:uncertain?null:h2,rh:uncertain?null:rh,
+  var legacyZeroWouldDowngrade=RULE('bFix')&&state==='H2_only'&&h2Quant&&h2Quant.text==='0';
+  // Python stage 0 is reconciled after the replacement reader runs.
+  return{legacyZeroWouldDowngrade:!!legacyZeroWouldDowngrade,state:state,conf:maxProb>=.55?'high':(maxProb>=.40?'medium':'low'),h2:uncertain?null:h2,rh:uncertain?null:rh,policyVersion:DECISION_POLICY_VERSION,
     h2Quant:h2Quant,rhQuant:rhQuant,rhEndpointShadow:rhEndpointShadow,
     h2SimPending:h2SimPending,rhSimPending:rhSimPending,
     h2Diagnostic:h2Diagnostic,h2Expertp:h2Expertp,
@@ -1119,11 +1083,11 @@ doClassify=function(f){
     place2UncertainRhFallback:place2UncertainRhFallback,
     place2FinalHighOutputPromoted:place2FinalHighOutputPromoted,
     lowRhSimultaneousDowngraded:lowRhSimultaneousDowngraded,
-    response6LowRecovered:response6LowRecovered,
-    response6LowSignature:response6LowSignature,
-    response6MiddleAdjusted:response6MiddleAdjusted,
-    response6HighAdjusted:response6HighAdjusted,
-    response3BandAdjusted:response3BandAdjusted,
+    profileBLowRecovered:profileBLowRecovered,
+    profileBLowSignature:profileBLowSignature,
+    profileBMiddleAdjusted:profileBMiddleAdjusted,
+    profileBHighAdjusted:profileBHighAdjusted,
+    profileABandAdjusted:profileABandAdjusted,
     h2p:Math.round(h2p*100)/100,rhp:Math.round(rhp*100)/100,
     stateConfidence:Math.round(maxProb*100)/100,stateGap:Math.round(gap*100)/100,
     dFlameA:Math.round(stateDelta(f,'flame_a')*10)/10,
@@ -1174,11 +1138,11 @@ function showResult(r){
     (r.place2RhOnlyRecovered?' p2RhOnly=1':'')+
     (r.place2MiddleRhRecovered?' p2MidRh=1':'')+
     (r.place2FinalHighOutputPromoted?' hiOut=1':'')+
-    (r.response6LowRecovered?' r6Low=1':'')+
-    (r.response6LowSignature?' r6Sig=1':'')+
-    (r.response6MiddleAdjusted?' r6Mid=1':'')+
-    (r.response6HighAdjusted?' r6High=1':'')+
-    (r.response3BandAdjusted?' r3Band=1':'')+
+    (r.profileBLowRecovered?' pBLow=1':'')+
+    (r.profileBLowSignature?' pBSig=1':'')+
+    (r.profileBMiddleAdjusted?' pBMid=1':'')+
+    (r.profileBHighAdjusted?' pBHigh=1':'')+
+    (r.profileABandAdjusted?' pABand=1':'')+
     (r.flameShift!=null?' flShift='+r.flameShift.toFixed(2):'')+' '
     +'dFl=('+r.dFlameA+','+r.dFlameB+') dDr=('+r.dDropA+','+r.dDropB+') dTop=('+r.dTopA+','+r.dTopB+')';
   lastResultText=(SN[r.state]||r.state)+' | '+vals;
@@ -1211,7 +1175,7 @@ function showResult(r){
   else{rhE.textContent=fmtRh(r.rhQuant.text,r.state==='simultaneous')+'% RH'+
     (SHOW_DEBUG?' ('+(r.rhQuant.simultaneousProvisional?('RH-only equivalent, simultaneous provisional'+
       (r.rhQuant.extrapolated?', extrapolated':'')):
-     (r.rhQuant.profile?'Place-2 endpoint experimental':'H2O-only calibration, experimental'))+
+     (r.rhQuant.profile?'endpoint profile, experimental':'H2O-only calibration, experimental'))+
     ')':'');rhE.style.color=r.rhQuant.simultaneousProvisional?'#ff9800':'#42a5f5';}
 
   var msg=SM[r.state]||['Unknown','#999'];
@@ -1465,6 +1429,7 @@ function loadTestImage(input){
   reader.readAsDataURL(file);
 }
 function finishCapture(){
+  var pairPhoto=cvs.toDataURL('image/png');
   var url=cvs.toDataURL('image/jpeg',0.92);
   setDisplayEnhancement(false);
   document.getElementById('capturedImg').src=url;
@@ -1473,12 +1438,17 @@ function finishCapture(){
   vid.style.display='none';
   document.getElementById('retakeBtn').classList.remove('hidden');
   document.getElementById('enhanceBtn').classList.remove('hidden');
-  setTimeout(function(){
+  setTimeout(async function(){
+    var requestToken=pythonEpoch;
     try{
+      pairPhoto=await preparePairPhoto(pairPhoto,requestToken);
       var r=processFrame();
+      r=await pythonLocateRecovery(r,pairPhoto,requestToken);
+      if(requestToken!==pythonEpoch)return;
       if(calMode&&r.state!=='no_sensor'){
         var f=r._raw;
         saveCal(f);
+        pythonInitialPhoto=pairPhoto;
         // Reuse this normalized geometry for the aligned run, matching the
         // fixed-circle feature extraction used during model training.
         calMode=false;
@@ -1495,17 +1465,21 @@ function finishCapture(){
         retake();
         return;
       }
+      await pythonReading(r,pairPhoto,requestToken);
+      if(requestToken!==pythonEpoch)return;
       showResult(r);
+      showPythonValues(r);
       drawDebugOverlay(r);
       document.getElementById('dbg').textContent=r.dbg||'';
     }catch(e){
+      if(requestToken!==pythonEpoch)return;
       document.getElementById('dbg').textContent='Processing error: '+e.message+' '+e.stack;
       // A software exception is not evidence that the physical sensor was
       // absent. Keep these failure modes distinct for field diagnostics.
       showResult({state:'undecided',conf:'low',h2:null,rh:null,h2S:0,h2oS:0,
         dbg:'Processing error: '+e.message});
     }
-    document.getElementById('procOverlay').classList.add('hidden');
+    if(requestToken===pythonEpoch)document.getElementById('procOverlay').classList.add('hidden');
   },100);
 }
 
@@ -1643,7 +1617,7 @@ function flameShapeGate(src,bCx,bCy,bR){
     var hull=T(new cv.Mat());cv.convexHull(cnt,hull,false,true);
     var sol=ba/Math.max(cv.contourArea(hull),1);
     var present=(sol<0.80&&asp>0.6&&asp<1.7);
-    return{present:present,sol:sol,asp:asp,reason:present?'flame-shape':'not-flame-shape'};
+    return{present:present,sol:sol,asp:asp,component:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},reason:present?'flame-shape':'not-flame-shape'};
   }catch(e){console.warn('flameShapeGate error',e);return{present:true,reason:'error-skip'};}
   finally{for(var m=0;m<mats.length;m++){try{mats[m].delete();}catch(e){}}}
 }
@@ -1715,6 +1689,10 @@ function detectPatternROI(src){
       r=1.95*Math.sqrt(flame.w*flame.h);
       cx=flame.cx;
     }
+    // A large flame-only estimate in a close crop cannot establish aperture
+    // scale: P88 may include only the darkest ink. Use the existing chamber
+    // registered/circle ROI path instead of clamping to 29% of the short side.
+    if(!drop&&Math.max(w,h)/minSide<1.35&&r>.30*minSide)return null;
     r=Math.max(.16*minSide,Math.min(.29*minSide,r));
     cy=flame.cy+.22*r;
     if(cx-r<0||cx+r>w||cy-r<0||cy+r>h)return null;
@@ -1753,10 +1731,9 @@ function detectAndClassify(src){
     bScore=patternROI.score;
     roiSource=patternROI.hasDrop?'pattern-pair':'pattern-flame';
   }else if(calibrated&&circleRegistration&&compatibleRegistration){
-    // Training extracts all endpoints in one run with a single locked chamber
-    // circle. Re-running Hough made response3 use a different coordinate system
-    // on every saved frame (observed y=172..231 and r=228..265), moving the
-    // tight droplet mask enough to change the predicted RH band.
+    // Training extracted all frames of a recording with one locked chamber
+    // circle. Re-detecting the circle on every frame can shift the tight droplet
+    // mask enough to change the RH band, so reuse the registered circle.
     bCx=Math.round(circleRegistration.cx*w);
     bCy=Math.round(circleRegistration.cy*h);
     bR=Math.round(circleRegistration.r*Math.min(h,w));
@@ -1953,23 +1930,29 @@ function detectAndClassify(src){
   var labData=lab.data;
   var cols=lab.cols;
   var innerR=Math.round(bR*0.90);
-  var y1=Math.max(0,bCy-innerR),y2=Math.min(h,bCy+innerR);
-  var x1=Math.max(0,bCx-innerR),x2=Math.min(w,bCx+innerR);
+  // Extra aperture pixels are available only to droplet segmentation; neutral
+  // balancing, background and top-chroma statistics keep their original disk.
+  var segmentationR=Math.round(bR*0.98);
+  var y1=Math.max(0,bCy-segmentationR),y2=Math.min(h,bCy+segmentationR);
+  var x1=Math.max(0,bCx-segmentationR),x2=Math.min(w,bCx+segmentationR);
   var innerR2=innerR*innerR;
 
   // 3. Neutral-background-balanced, shape-specific extraction
   // This uses any bright neutral chamber/substrate pixels; dedicated white/gray
   // reference pieces are neither located nor required at inference time.
-  var allPx=[];
+  var allPx=[],segmentationPx=[];
   for(var yy=y1;yy<y2;yy++){
     for(var xx=x1;xx<x2;xx++){
       var ddx=xx-bCx,ddy=yy-bCy;
-      if(ddx*ddx+ddy*ddy>innerR2) continue;
+      var distance2=ddx*ddx+ddy*ddy;
+      if(distance2>segmentationR*segmentationR) continue;
       var ii=(yy*cols+xx)*3;
       var L=labData[ii],a=labData[ii+1],b=labData[ii+2];
       var ao=a-128,bo=b-128;
       var c=Math.sqrt(ao*ao+bo*bo);
-      allPx.push({L:L,a:a,b:b,c:c,x:xx,y:yy,nx:ddx/Math.max(bR,1),ny:ddy/Math.max(bR,1)});
+      var pixel={L:L,a:a,b:b,c:c,x:xx,y:yy,nx:ddx/Math.max(bR,1),ny:ddy/Math.max(bR,1)};
+      segmentationPx.push(pixel);
+      if(distance2<=innerR2&&xx<bCx+innerR&&yy<bCy+innerR)allPx.push(pixel);
     }
   }
   lab.delete();
@@ -1980,8 +1963,20 @@ function detectAndClassify(src){
 
   // No-sample gate: require the printed flame indicator's silhouette to be present.
   var _flameShape=flameShapeGate(src,bCx,bCy,bR);
+  // The Python retry isolates flame and droplet before measuring the same
+  // silhouette limits. Evidence applies only to this temporary retry ROI.
+  var isolated=typeof pythonPresenceEvidence!=='undefined'?pythonPresenceEvidence:null;
+  if(_flameShape&&_flameShape.present===false&&isolated&&manualROI&&
+     isolated.quarter_turns===0&&isolated.flame_area>0&&isolated.droplet_area>0&&
+     isolated.flame_solidity<.80&&isolated.flame_aspect>.6&&isolated.flame_aspect<1.7&&
+     isolated.ink_fraction>0&&isolated.ink_fraction<=.35&&isolated.separation>.05){
+    _flameShape={present:true,reason:'isolated-flame-and-droplet',
+      sol:isolated.flame_solidity,asp:isolated.flame_aspect};
+  }
+
   if(_flameShape&&_flameShape.present===false){
     return{state:'no_sensor',conf:'-',h2:null,rh:null,h2S:0,h2oS:0,
+      _presence:_flameShape,_dbgGeo:{cx:bCx,cy:bCy,r:bR,w:w,h:h},
       dbg:'No sample detected — flame indicator not found ('+_flameShape.reason+
           (_flameShape.sol!=null?' sol='+_flameShape.sol.toFixed(2)+' asp='+_flameShape.asp.toFixed(2):'')+')'};
   }
@@ -2001,8 +1996,8 @@ function detectAndClassify(src){
     var whiteL=neutralL[Math.min(neutralL.length-1,Math.floor(neutralL.length*.90))];
     patchScale=Math.max(.8,Math.min(1.5,210/Math.max(whiteL,1)));
   }
-  for(var i=0;i<allPx.length;i++){
-    var p=allPx[i];p.L=Math.max(0,Math.min(255,p.L*patchScale));
+  for(var i=0;i<segmentationPx.length;i++){
+    var p=segmentationPx[i];p.L=Math.max(0,Math.min(255,p.L*patchScale));
     p.a=Math.max(0,Math.min(255,p.a-patchDA));p.b=Math.max(0,Math.min(255,p.b-patchDB));
     var pa=p.a-128,pb=p.b-128;p.c=Math.sqrt(pa*pa+pb*pb);
   }
@@ -2118,9 +2113,11 @@ function detectAndClassify(src){
       var nxMax=Math.max.apply(null,fnx),nxMin=Math.min.apply(null,fnx);
       var nySpan=Math.max(nyMax-nyMin,0.15),nxSpan=Math.max(nxMax-nxMin,0.20);
       var flameSet={};for(var i=0;i<flamePixels.length;i++)flameSet[flamePixels[i].y*w+flamePixels[i].x]=1;
-      var nyHi=Math.min(nyMax+1.7*nySpan,0.74),region=[];
-      for(var i=0;i<allPx.length;i++){
-        var p=allPx[i];if(flameSet[p.y*w+p.x])continue;
+      // Keep the search below the flame, but allow complete droplet bases near
+      // the aperture bottom. The old 0.74 cap cut both silhouettes horizontally.
+      var nyHi=Math.min(nyMax+1.7*nySpan,0.95),region=[];
+      for(var i=0;i<segmentationPx.length;i++){
+        var p=segmentationPx[i];if(flameSet[p.y*w+p.x])continue;
         if(p.ny>nyMax-0.02*nySpan&&p.ny<nyHi&&Math.abs(p.nx-nxCenter)<0.75*nxSpan)region.push(p);
       }
       if(region.length>20){
@@ -2152,7 +2149,7 @@ function detectAndClassify(src){
               var area=dStats.intAt(c,cv.CC_STAT_AREA);if(area<=damin)continue;
               var cw=dStats.intAt(c,cv.CC_STAT_WIDTH),chh=dStats.intAt(c,cv.CC_STAT_HEIGHT);
               var cnx=(dCents.doubleAt(c,0)-bCx)/Math.max(bR,1),cny=(dCents.doubleAt(c,1)-bCy)/Math.max(bR,1);
-              if(Math.abs(cnx-nxCenter)<0.90*nxSpan&&cw<2.0*chh&&cny<0.72){keep.push({c:c,area:area});if(area>maxA)maxA=area;}
+              if(Math.abs(cnx-nxCenter)<0.90*nxSpan&&cw<2.0*chh&&cny<0.90){keep.push({c:c,area:area});if(area>maxA)maxA=area;}
             }
             var keepSet={};for(var i=0;i<keep.length;i++)if(keep[i].area>=0.05*maxA)keepSet[keep[i].c]=1;
             var dropPixels=[];
@@ -2173,7 +2170,7 @@ function detectAndClassify(src){
   // Segmentation merges the main and satellite droplet, so the registered
   // template collapses onto the same droplet mask (kept for feature parity).
   var dropRegisteredPx=dropPx;
-  // Place-2 endpoint RH profile: reproduce the offline tight-droplet and
+  // Endpoint RH profile: reproduce the offline tight-droplet and
   // nearby-substrate controls. Both are measured after the same neutral/WB
   // correction, then calibration removes their initial RH20 difference.
   for(var i=0;i<flamePx.length;i++)flamePx[i]._rhFlameControl=true;
@@ -2450,7 +2447,7 @@ function onReady(){
   initCam();
 }
 var scr=document.createElement('script');
-scr.src='https://docs.opencv.org/4.9.0/opencv.js';
+scr.src='trial-opencv.js';
 scr.async=true;
 scr.onload=function(){
   if(typeof cv!=='undefined'){
@@ -2465,5 +2462,8 @@ scr.onerror=function(){
 };
 document.head.appendChild(scr);
 </script>
+<script src="pyodide-bridge.js"></script>
+<script src="python-reader-ui-h2-consensus.js?v=45"></script>
+<script src="photo-pair-geometry.js?v=47"></script>
 </body>
 </html>

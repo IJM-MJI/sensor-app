@@ -1,0 +1,91 @@
+{
+ "format": "extra-trees-json-v1",
+ "exported_with": {
+  "scikit_learn": "1.9.0",
+  "python": "3.12.14"
+ },
+ "note": "JSON copies of the forests the automatic app route (dual_sensor/app_v70) loads; evaluated by dual_sensor/forest_json.py. source and trained_by refer to the reproduction package.",
+ "models": {
+  "joint_heads": {
+   "file": "joint_heads.json",
+   "sha256": "ca89c5896892f9ae0b4d9ac5ca01f7ef76f4b2688c8e76f60fedb89f84911958",
+   "bytes": 1015375,
+   "source": "results/app-simultaneous-trial-v23/full.joblib",
+   "source_sha256": "86dcbf6b2309a06eed9fb320dba3e6b15c81792970d4e77d857b1937b6a89783",
+   "trained_by": "prepare_app_simultaneous_trial.py",
+   "used_by": "route.layer0_joint (L0 joint heads), route.layer4_compact_drop (L4)",
+   "keys": [
+    "h2",
+    "h2_keys",
+    "rh",
+    "rh_edges",
+    "rh_keys",
+    "training_videos"
+   ],
+   "forests": {
+    "h2": {
+     "trees": 160,
+     "nodes": 17726,
+     "source_n_jobs": 2,
+     "structure_error": 0.0,
+     "boundary_rows": 5000,
+     "export_error": 0.0
+    },
+    "rh": {
+     "trees": 160,
+     "nodes": 8818,
+     "source_n_jobs": 2,
+     "structure_error": 0.0,
+     "boundary_rows": 5000,
+     "export_error": 0.0
+    }
+   }
+  },
+  "droplet_wet_gate": {
+   "file": "droplet_wet_gate.json",
+   "sha256": "f76c70246af97f0b38e406ed2df26cb2dc08a4135198f1edd98b1b6643459baa",
+   "bytes": 89133,
+   "source": "results/initial-rh-gate-v44/full.joblib",
+   "source_sha256": "af2edb1e5afa64cfe8ee651c100da170be1b265e9a32a6fc7704db2f1f38f3c0",
+   "trained_by": "improve_initial_rh_v44.py",
+   "used_by": "route.layer1_droplet_gate (L1), route.layer3_rh_handoff (L3)",
+   "keys": [
+    "keys",
+    "model"
+   ],
+   "forests": {
+    "model": {
+     "trees": 180,
+     "nodes": 1956,
+     "source_n_jobs": 1,
+     "structure_error": 0.0,
+     "boundary_rows": 5000,
+     "export_error": 0.0
+    }
+   }
+  },
+  "flame_h2_gate": {
+   "file": "flame_h2_gate.json",
+   "sha256": "12d0c6ae1d07c69e137dc6eb54022f3801c374b23490f105a4ba2d1e03fd0c02",
+   "bytes": 111403,
+   "source": "results/h2-presence-consensus-v45/whole_flame_full.joblib",
+   "source_sha256": "53b7d71a79859168b7cee19de5f123f303c393a3b70be66021e6e5c36ed2c95f",
+   "trained_by": "improve_h2_presence_v45.py",
+   "used_by": "route.layer2_flame_gate (L2), route.layer3_rh_handoff (L3)",
+   "keys": [
+    "keys",
+    "model"
+   ],
+   "forests": {
+    "model": {
+     "trees": 180,
+     "nodes": 2468,
+     "source_n_jobs": 1,
+     "structure_error": 0.0,
+     "boundary_rows": 5000,
+     "export_error": 0.0
+    }
+   }
+  }
+ }
+}

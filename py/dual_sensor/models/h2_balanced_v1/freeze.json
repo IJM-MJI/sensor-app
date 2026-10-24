@@ -1,0 +1,15 @@
+{
+  "version": "balanced-v1-20261006",
+  "model_sha256": "a19a7ee7587d1da7c9ab57ed5f3885ed598cf7d41613fe7ff145004b69725047",
+  "sources": {
+    "dual_sensor/h2_balanced_reader.py": "414b92f5e41df475183739884c259f3fb77e93c2012785b94dfccbcd0427e5e5",
+    "dual_sensor/h2_local_response.py": "b778a22c2ad413389d19ece39e991c22922f1c2daff6a9e588da430474ca65e6",
+    "dual_sensor/reference_regions.py": "716c5fce59bff7cdcfdbfc1dba76b08ff33bad62c220feb744fdc0e4cab1bc81",
+    "dual_sensor/segment.py": "93ef774f4012ecd5a2ebacb1300d5e670eeaa33ef14982c2c1f04b70caee6cbb"
+  },
+  "runtime": {
+    "python": "3.12.14",
+    "numpy": "2.3.5",
+    "opencv": "5.0.0"
+  }
+}
