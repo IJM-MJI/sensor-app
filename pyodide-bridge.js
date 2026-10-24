@@ -30,6 +30,14 @@
     status.remove();
     return pyodide.globals.get('pyodide_api').handle;
   }
+  // An earlier browser-only version of the site registered a caching service worker;
+  // this page uses none, so remove any that is still registered, with its caches.
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.getRegistrations().then(function(registrations){
+      registrations.forEach(function(registration){registration.unregister();});
+    }).catch(function(){});
+    if(window.caches)caches.keys().then(function(keys){keys.forEach(function(key){caches.delete(key);});}).catch(function(){});
+  }
   const ready=load().catch(function(error){show('Photo reader failed to load: '+error.message);throw error;});
   window.pyodideReady=ready;
   window.fetch=async function(resource,init){
