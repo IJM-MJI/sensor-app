@@ -36,10 +36,13 @@ def _answer(route, body):
             answer = server.locate(payload)
         elif route == '/api/read-pair-h2-consensus':
             initial, reaction = server.decode_photo(payload['initial']), server.decode_photo(payload['reaction'])
-            answer = server.read_pair(initial, reaction, state_hint=payload.get('state_hint'),
-                                      h2_expert_probability=payload.get('h2_expert_probability'), gates='full')
-            # Simultaneous state only: H2 (1-4 %) and RH (40-80 %) from the Sim v16 reader.
-            answer = sim_v16_reader.override(initial, reaction, answer)
+            hint = payload.get('state_hint')
+            # State from the Sim four-state step, then that state's concentration reader
+            # (simultaneous: Sim v16). The app's own route is the fallback.
+            answer = sim_v16_reader.read_pair(initial, reaction, hint, lambda: sim_v16_reader.override(
+                initial, reaction, server.read_pair(initial, reaction, state_hint=hint,
+                                                    h2_expert_probability=payload.get('h2_expert_probability'),
+                                                    gates='full')))
         else:
             raise ValueError(f'unknown route {route}')
         return json.dumps(answer, allow_nan=False)

@@ -29,12 +29,21 @@ differently because Pyodide provides OpenCV 4.11 rather than 5.0. The reported r
 were computed with the desktop app; its code, the training and evaluation code and the
 data are described in the manuscript's Code availability statement.
 
-**Simultaneous state (since 2026-11-26):** when the final state is `simultaneous`, the
-H<sub>2</sub> stage (1-4 %) and RH (40-80 %) are read by the Sim v16 reader
-(`py/sim_v16_reader.py`, with its own copies of the extraction modules in `py/sim_v16/`)
-instead of the package's joint heads; the package's reading is kept in the answer as
-`previous_concentration`. The other states are read as before. The Sim v16 reader alone,
-with its 10-photo reference, is at [`sim/`](sim/).
+**State step and simultaneous state (since 2026-11-26):** the state is chosen first by a
+four-state step (`py/sim_v16_reader.py`, model `py/sim_v16/sim_state4_model.json`). It uses the
+six colour changes (droplet and flame L, a, b) of the reaction photograph against the initial
+photograph. It was trained on Sim chip frames and on the paper's H<sub>2</sub>-only and RH-only
+recordings, with the paper's rule that RH below 45 % counts as dry. Then that state's reader
+gives the concentration:
+- `initial`: no reading.
+- `H2O_only`: the package's RH-only reader.
+- `H2_only`: the package's dry H<sub>2</sub> reader, at stage 1 or above.
+- `simultaneous`: the Sim v16 reader, H<sub>2</sub> 1-4 % and RH 40-80 %. It has its own
+  copies of the extraction modules in `py/sim_v16/`.
+
+The browser's `no_sensor` result, and a photograph the step cannot measure, go through the
+package's own route as before. The Sim v16 reader alone, with its 10-photo reference, is at
+[`sim/`](sim/).
 
 ## Licence
 

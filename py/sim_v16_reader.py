@@ -1,7 +1,9 @@
-"""Sim v16 concentration step for the manuscript app: used only when the app's final state is 'simultaneous'.
+"""Sim state step + Sim v16 simultaneous concentration for the manuscript app (read_pair).
 
-The initial photograph is the reference (masks, registration, reference colour), the reaction photograph is read with
-the Sim v16 reader. The state is already 'simultaneous', so H2 is chosen among 1-4 %. RH is one of 40-80 %.
+The initial photograph is the reference (masks, registration, reference colour); the reaction photograph gives six
+colour changes (droplet and flame L, a, b). A four-state logistic step (sim_state4_model.json: Sim frames + paper H2-only
+and RH-only recordings, paper rule RH < 45 = dry) picks the state, then that state's reader gives the concentration.
+Simultaneous: Sim v16 reader, H2 among 1-4 %, RH one of 40-80 %.
 Extraction uses this folder's copies of the package modules the Sim features were made with (sim_v16.*), so the
 app's own dual_sensor modules are not touched.
 """
@@ -94,6 +96,61 @@ def _reference(initial):
         if len(_refs) > 2:
             _refs.popitem(last=False)
     return _refs[key]
+
+
+STATE = json.loads((Path(__file__).parent / 'sim_v16' / 'sim_state4_model.json').read_text(encoding='utf-8'))
+
+
+def classify_state(f):
+    """initial / H2O_only / H2_only / simultaneous from the six colour changes (paper rule: RH < 45 is dry)."""
+    x = (np.array([f[k] for k in STATE['features']]) - STATE['mean']) / np.array(STATE['scale'])
+    z = np.array(STATE['coef']) @ x + np.array(STATE['intercept'])
+    for s, b in STATE['bias'].items():
+        z[STATE['states'].index(s)] += b
+    p = np.exp(z - z.max())
+    p /= p.sum()
+    return STATE['states'][int(z.argmax())], {s: round(float(v), 4) for s, v in zip(STATE['states'], p)}
+
+
+def read_pair(initial, reaction, state_hint, fallback):
+    """State first (Sim four-state step), then that state's concentration reader:
+    initial -> no reading; H2O_only -> the app's RH-only reader; H2_only -> the app's dry H2 reader (stage >= 1);
+    simultaneous -> Sim v16 (H2 1-4 %, RH 40-80 %). The browser's no_sensor hint and a failed Sim extraction go to
+    `fallback` (the app's own route + v16 override) unchanged. The browser's 'undecided' came from its own state
+    classifier, which this step replaces, so it is read here like any other hint."""
+    if state_hint == 'no_sensor':
+        return fallback()
+    try:
+        r = _reference(initial).read(reaction, h2_min=1)
+    except (LookupError, ValueError) as error:
+        r = dict(status='rejected', reason=str(error))
+    if r['status'] != 'ok':
+        return dict(fallback(), sim_state=dict(used=False, reason=r['reason']))
+    state, prob = classify_state(r['features'])
+    step = dict(used=True, state=state, probability=prob, features=r['features'], browser_hint=state_hint)
+    if state == 'initial':
+        return dict(status='ok', automatic_state='initial', automatic_route='sim_state', h2_stage=0, h2_setting_percent=0.0,
+                    rh_band='<45', sim_state=step)
+    if state == 'simultaneous':
+        return dict(status='ok', automatic_state='simultaneous', automatic_route='sim_state', h2_stage=r['H2'],
+                    h2_setting_percent=float(r['H2']), rh_band=f'~{r["RH"]}', rh_percent=float(r['RH']),
+                    concentration_reader='sim_v16 (simultaneous only)', sim_v16=dict(r, used=True), sim_state=step)
+    if state == 'H2O_only':
+        from dual_sensor.app_v70.rh_only import read_rh_only
+        a = read_rh_only(initial, reaction)
+        if a.get('status') == 'ok' and a.get('rh_band') == '<45':
+            step['reader_note'] = 'RH reader gave <45'
+        return dict(a, automatic_state='H2O_only', automatic_route='sim_state', h2_stage=0,
+                    concentration_reader='app RH-only', sim_state=step)
+    from dual_sensor.h2_background_guard import BackgroundGuardReader
+    from dual_sensor.h2_balanced_reader import load_model
+    from dual_sensor.validated_pair import H2_MODEL
+    a = BackgroundGuardReader(initial, policy='ink_halo_guard').read(reaction, load_model(H2_MODEL))
+    if a.get('status') == 'ok' and a.get('h2_stage', 0) < 1:
+        step['reader_stage_raised'] = dict(from_stage=a.get('h2_stage'))
+        a = dict(a, h2_stage=1)
+    return dict(a, automatic_state='H2_only', automatic_route='sim_state', rh_band='<45',
+                concentration_reader='app dry H2', sim_state=step)
 
 
 def override(initial, reaction, answer):

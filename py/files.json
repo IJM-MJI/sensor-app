@@ -42,5 +42,6 @@
  "sim_v16/mask_clean.py",
  "sim_v16/reference_regions.py",
  "sim_v16/segment.py",
+ "sim_v16/sim_state4_model.json",
  "sim_v16/sim_v16_model.json"
 ]
