@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sim 센서 판독 (v16)</title>
+<style>
+  :root { --ink:#1d2433; --muted:#5b6478; --line:#d9dde6; --bg:#f7f8fb; --ok:#1c7c45; --bad:#b42318; --accent:#1c5cab; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, "Malgun Gothic", sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:760px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:4px 0 2px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
+  h2 { font-size:16px; margin:0 0 6px; }
+  p.hint { color:var(--muted); font-size:13px; margin:0 0 10px; }
+  label.btn { display:inline-block; padding:9px 14px; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  label.btn.disabled { background:#9aa3b5; pointer-events:none; }
+  input[type=file] { display:none; }
+  .status { margin-top:8px; font-size:14px; }
+  .status.bad { color:var(--bad); }
+  .status.ok { color:var(--ok); }
+  table { width:100%; border-collapse:collapse; margin-top:8px; font-size:14px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 4px; text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  td.big { font-size:17px; font-weight:700; }
+  .bar { display:flex; gap:2px; margin-top:3px; }
+  .bar span { flex:1; height:6px; background:#e7eaf0; border-radius:2px; position:relative; }
+  .bar span i { position:absolute; left:0; top:0; bottom:0; background:var(--accent); border-radius:2px; }
+  .lab { display:flex; gap:2px; font-size:10px; color:var(--muted); }
+  .lab b { flex:1; font-weight:400; text-align:center; }
+  img.thumb { width:72px; height:54px; object-fit:cover; border-radius:4px; border:1px solid var(--line); }
+  #loader { position:fixed; left:8px; bottom:8px; padding:6px 10px; border-radius:8px; background:rgba(0,0,0,.75); color:#fff; font-size:12px; }
+  @media (max-width: 560px) {
+    main { padding:10px; }
+    th:nth-child(2), td:nth-child(2) { display:none; }
+    img.thumb { width:52px; height:40px; }
+    td.big { font-size:15px; white-space:nowrap; }
+  }
+  footer { color:var(--muted); font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sim 센서 판독 <span style="font-weight:400;color:var(--muted)">v16</span></h1>
+  <div class="sub">물방울(습도)·불꽃(H₂) 인쇄 칩 사진으로 습도 RH 40–80 %와 H₂ 0–4 %를 읽습니다. 사진은 기기 안에서만 처리됩니다.</div>
+
+  <section>
+    <h2>1. 기준 사진</h2>
+    <p class="hint">가스를 넣기 전, 건조한 상태(RH 20 %, H₂ 0 %)의 칩. 측정 때와 같은 자리·각도에서 찍습니다.
+      <b>10초 동안 1초마다 찍은 10장 정도</b>를 한 번에 넣으세요. 평균을 기준으로 쓰고, 가운데 사진으로 잉크 영역을 잡습니다.</p>
+    <label class="btn disabled" id="refBtn">기준 사진 넣기<input type="file" id="refFiles" accept="image/*" multiple></label>
+    <div class="status" id="refStatus"></div>
+  </section>
+
+  <section>
+    <h2>2. 측정 사진</h2>
+    <p class="hint">같은 칩을 같은 자리에서 찍은 사진. 여러 장을 한 번에 넣어도 됩니다.</p>
+    <label class="btn disabled" id="measBtn">측정 사진 넣기<input type="file" id="measFiles" accept="image/*" multiple></label>
+    <div class="status" id="measStatus"></div>
+    <table id="results" hidden>
+      <thead><tr><th></th><th>사진</th><th>습도</th><th>H₂</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <footer id="foot">판독기: Sim v16 (테스트 칩 4개, 칩 하나씩 빼고 학습한 평가에서 습도 0.876 · H₂ 0.828 정확).
+    단일 사진 판독이며, 습도는 H₂ 1–4 % 구간 기준으로 평가했습니다.</footer>
+</main>
+<div id="loader">판독기 불러오는 중… (처음엔 약 20 MB)</div>
+<script src="sim-page.js"></script>
+</body>
+</html>
