@@ -11,6 +11,7 @@ import json
 import cv2
 
 import serve_app_v70 as server
+import sim_v16_reader
 from dual_sensor.app_v70 import context
 
 # The browser has far less memory than a desktop process and never returns it: keep two
@@ -34,9 +35,11 @@ def _answer(route, body):
         elif route == '/api/locate-sensor':
             answer = server.locate(payload)
         elif route == '/api/read-pair-h2-consensus':
-            answer = server.read_pair(server.decode_photo(payload['initial']), server.decode_photo(payload['reaction']),
-                                      state_hint=payload.get('state_hint'),
+            initial, reaction = server.decode_photo(payload['initial']), server.decode_photo(payload['reaction'])
+            answer = server.read_pair(initial, reaction, state_hint=payload.get('state_hint'),
                                       h2_expert_probability=payload.get('h2_expert_probability'), gates='full')
+            # Simultaneous state only: H2 (1-4 %) and RH (40-80 %) from the Sim v16 reader.
+            answer = sim_v16_reader.override(initial, reaction, answer)
         else:
             raise ValueError(f'unknown route {route}')
         return json.dumps(answer, allow_nan=False)

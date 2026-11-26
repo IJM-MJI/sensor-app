@@ -29,6 +29,13 @@ differently because Pyodide provides OpenCV 4.11 rather than 5.0. The reported r
 were computed with the desktop app; its code, the training and evaluation code and the
 data are described in the manuscript's Code availability statement.
 
+**Simultaneous state (since 2026-11-26):** when the final state is `simultaneous`, the
+H<sub>2</sub> stage (1-4 %) and RH (40-80 %) are read by the Sim v16 reader
+(`py/sim_v16_reader.py`, with its own copies of the extraction modules in `py/sim_v16/`)
+instead of the package's joint heads; the package's reading is kept in the answer as
+`previous_concentration`. The other states are read as before. The Sim v16 reader alone,
+with its 10-photo reference, is at [`sim/`](sim/).
+
 ## Licence
 
 MIT (see `LICENSE`), except `trial-opencv.js`: OpenCV.js 4.9.0 under the Apache License

@@ -34,5 +34,13 @@
  "dual_sensor/rh_color_reader.py",
  "dual_sensor/segment.py",
  "dual_sensor/simultaneous_reader.py",
- "dual_sensor/validated_pair.py"
+ "dual_sensor/validated_pair.py",
+ "sim_v16_reader.py",
+ "sim_v16/__init__.py",
+ "sim_v16/colour.py",
+ "sim_v16/geometry.py",
+ "sim_v16/mask_clean.py",
+ "sim_v16/reference_regions.py",
+ "sim_v16/segment.py",
+ "sim_v16/sim_v16_model.json"
 ]
